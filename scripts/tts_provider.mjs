@@ -133,6 +133,9 @@ export async function synth(text, { cfg, voice, style, rate, log = () => {} } = 
     if (!key) throw new Error('MiMo TTS 没配 key（tts.json 的 mimo.key，或环境变量 XIAOMI_API_KEY）');
     let v = voice || cfg.mimo.voice || 'Chloe';
     const isClone = v.startsWith('data:') || /\.(mp3|wav)$/i.test(v);
+    if (/voiceclone/.test(cfg.mimo.model || '') && !isClone) {
+      throw new Error('model 是 mimo-v2.5-tts-voiceclone 但没给样本：把「音色」填成 .wav/.mp3 的完整路径（或用 --tts-clone），10–30 秒干净人声、≤10 MB');
+    }
     if (isClone) v = sampleDataUri(v); // voiceclone：传样本 audio.voice
     // 传了样本但模型还是预置音色模型时，自动切到 voiceclone（否则服务端报 Unknown voice: data:...）
     const model = isClone && !/voiceclone/.test(cfg.mimo.model || '') ? 'mimo-v2.5-tts-voiceclone' : (cfg.mimo.model || 'mimo-v2.5-tts');
