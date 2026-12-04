@@ -1,0 +1,8 @@
+{
+  "base": "https://api.openai.com/v1",
+  "model": "gpt-4o-mini",
+  "key": "sk-your-key-here",
+  "header": "authorization",
+  "temperature": 0.7,
+  "maxTokens": 500
+}

@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Utalk 口语自动作答",
+  "version": "1.0.0",
+  "description": "在 Utalk 播放器页注入悬浮面板，调用本地 127.0.0.1:8787 的控制台自动跑口语题（SAPI 合成 + clio 评测 + 提交）。",
+  "host_permissions": ["http://127.0.0.1:8787/*"],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://ucontent.unipus.cn/_utalk_default/*",
+        "http://utalk.unipus.cn/*",
+        "https://utalk.unipus.cn/*"
+      ],
+      "js": ["panel.js"],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}
