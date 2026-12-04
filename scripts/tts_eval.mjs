@@ -4,16 +4,18 @@ import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'no
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { loadCookies, makeClient, sleep } from './utalk_api.mjs';
-import { mimoKey } from './mimo_key.mjs';
 import { getSig, evalPCM } from './clio_eval.mjs';
+import { resolveTtsConfig, synth as ttsSynth, ttsFingerprint, describeTts, checkSample, sampleDataUri } from './tts_provider.mjs';
 import { sapiWav, listVoices } from './sapi_tts.mjs';
 
 const FFMPEG = 'C:\\Users\\Administrator\\Tools\\shotcut\\ffmpeg.exe';
 const TTS_DIR = process.env.UTALK_TTS_DIR || (process.env.UTALK_HOME ? process.env.UTALK_HOME + '/tts' : 'utalk/tts');
-// TTS backend: 'sapi' (Windows built-in, no network/key) or 'mimo' (api.xiaomimimo.com)
-export const PROVIDER = process.env.TTS_PROVIDER || 'sapi';
-const DEFAULT_STYLE = process.env.MIMO_STYLE || 'Speak clearly and naturally at a moderate pace, like a college student answering in an English oral exam. Neutral American accent.';
-const DEFAULT_VOICE = process.env.TTS_VOICE || process.env.MIMO_VOICE || (PROVIDER === 'sapi' ? 'Microsoft Zira Desktop' : 'Chloe');
+// TTS 后端配置：<UTALK_HOME>/tts.json → utalk/tts.json → 环境变量 → 默认(sapi)
+export const TTS_CFG = resolveTtsConfig(process.env.UTALK_HOME);
+export const PROVIDER = process.env.TTS_PROVIDER || TTS_CFG.provider || 'sapi';
+export { describeTts, checkSample, sampleDataUri };
+const DEFAULT_STYLE = process.env.MIMO_STYLE || TTS_CFG.mimo?.style || 'Speak clearly and naturally at a moderate pace, like a college student answering in an English oral exam. Neutral American accent.';
+const DEFAULT_VOICE = process.env.TTS_VOICE || process.env.MIMO_VOICE || (PROVIDER === 'sapi' ? (TTS_CFG.sapi?.voice || 'Microsoft Zira Desktop') : (TTS_CFG.mimo?.voice || 'Chloe'));
 const PACE = Number(process.env.PACE || 6);
 
 const ENTITIES = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'", rsquo: "'", lsquo: "'", ldquo: '"', rdquo: '"', ndash: '–', mdash: '—', hellip: '…', times: '×', middot: '·', bull: '•', copy: '©', reg: '®', eacute: 'é', egrave: 'è' };
@@ -26,34 +28,26 @@ export function wordCount(s) { return (s.match(/[A-Za-z0-9']+/g) || []).length; 
 // Mirror the SPA: sentence (type 1) longer than 15 words becomes paragraph (type 0).
 export function normalizeType(text, type) { if (type === undefined || type === null) type = 1; if (type === 1 && wordCount(text) > 15) type = 0; return type; }
 
-async function tts(text, { voice = DEFAULT_VOICE, style = DEFAULT_STYLE, rate = 0, provider = PROVIDER, log = console.log } = {}) {
+async function tts(text, { voice, style, rate = 0, provider = PROVIDER, log = console.log } = {}) {
   mkdirSync(TTS_DIR, { recursive: true });
-  const cf = ttsCacheFile(text, voice, style, rate, provider);
+  const cfg = provider && provider !== TTS_CFG.provider ? { ...TTS_CFG, provider } : TTS_CFG;
+  const cf = cachePath(cfg, text, { voice, style, rate });
   if (existsSync(cf) && statSync(cf).size > 1000) return readFileSync(cf);
-  let lastErr;
-  if (provider === 'sapi') {
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try { const wav = sapiWav(text, { voice, rate }); writeFileSync(cf, wav); return wav; }
-      catch (e) { lastErr = e; log(`sapi attempt ${attempt} failed: ${e.message}`); await sleep(800 * attempt); }
-    }
-    throw lastErr;
-  }
-  const key = mimoKey();
-  const body = { model: 'mimo-v2.5-tts', messages: [{ role: 'assistant', content: text }, { role: 'user', content: style }], audio: { voice, format: 'wav' } };
-  for (let attempt = 1; attempt <= 4; attempt++) {
-    try {
-      const res = await fetch('https://api.xiaomimimo.com/v1/chat/completions', { method: 'POST', headers: { 'api-key': key, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-      const txt = await res.text();
-      if (!res.ok) throw new Error(`tts http ${res.status}: ${txt.slice(0, 300)}`);
-      const j = JSON.parse(txt);
-      const b64 = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.audio && j.choices[0].message.audio.data;
-      if (!b64) throw new Error('tts no audio: ' + txt.slice(0, 300));
-      const wav = Buffer.from(b64, 'base64');
-      writeFileSync(cf, wav);
-      return wav;
-    } catch (e) { lastErr = e; log(`tts attempt ${attempt} failed: ${e.message}`); await sleep(1500 * attempt); }
-  }
-  throw lastErr;
+  const wav = await ttsSynth(text, { cfg, voice: voice || DEFAULT_VOICE, style, rate, log });
+  writeFileSync(cf, wav);
+  return wav;
+}
+
+// 缓存键：provider/模型/音色/风格/语速 + 文本指纹（克隆时音色已含样本哈希）
+function cachePath(cfg, text, { voice, style, rate } = {}) {
+  const fp = ttsFingerprint(cfg, { voice, style, rate });
+  const th = createHash('sha1').update(text).digest('hex').slice(0, 12);
+  return `${TTS_DIR}/tts_${fp}_${th}.wav`;
+}
+
+function ttsCacheFile(text, voice, style, rate = 0, provider = PROVIDER) {
+  const cfg = provider && provider !== TTS_CFG.provider ? { ...TTS_CFG, provider } : TTS_CFG;
+  return cachePath(cfg, text, { voice, style, rate });
 }
 
 function toPcm16k(wav, name) {
@@ -75,12 +69,6 @@ export const NET_RETRY = Number(process.env.NET_RETRY || 5);
 // PROVIDER is exported at the top of this module.
 // SAPI retries slow the voice down (ASR scores a slow, distinct reading higher)
 const SAPI_RATE_VARIANTS = [0, -2, -4];
-
-// TTS audio cache keyed by provider|voice|style|rate|text (so re-runs never re-synthesize)
-function ttsCacheFile(text, voice, style, rate = 0, provider = PROVIDER) {
-  const key = createHash('sha1').update(`${provider}|${voice}|${style}|${rate}|${text}`).digest('hex').slice(0, 16);
-  return `${TTS_DIR}/tts_${key}.wav`;
-}
 
 // retry helper for transient network failures ("fetch failed", ECONNRESET, DNS)
 export async function withRetry(fn, { tries = NET_RETRY, base = 2500, log = console.log, what = 'request' } = {}) {

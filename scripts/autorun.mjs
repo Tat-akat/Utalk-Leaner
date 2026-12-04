@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join } from 'node:path';
 import { CID, loadCookies, makeClient, decrypt, sleep } from './utalk_api.mjs';
 import { runJobs, evalText, stripHtml } from './tts_eval.mjs';
+import { resolveTtsConfig, describeTts, checkSample } from './tts_provider.mjs';
 import { loadAIConfig, aiReady, aiAnswer, describeAI } from './ai.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));// 多环境：UTALK_HOME 指向某个账号的数据目录（cookies/results/tts/run_report 都落在那里）
@@ -44,7 +45,12 @@ const opts = {
   voice: args.voice || process.env.TTS_VOICE || process.env.MIMO_VOICE || null,
   style: args.style || process.env.MIMO_STYLE,
   rate: args.rate === undefined ? undefined : Number(args.rate),
-  tts: args.tts || process.env.TTS_PROVIDER || 'sapi',
+  tts: args.tts || process.env.TTS_PROVIDER || null,   // sapi / mimo / openai / custom（null=读 tts.json）
+  ttsModel: args['tts-model'] || null,
+  ttsBase: args['tts-base'] || null,
+  ttsClone: args['tts-clone'] || args['tts-clone-file'] || null,
+  ttsKey: args['tts-key'] || null,
+  ttsStyle: args['tts-style'] || null,
   role: args.role || null,
   mcqFile: args.mcq || join(DATA, 'mcq_answers.json'),
   noTts: !!(args['no-tts'] || args.noTts),
@@ -57,6 +63,27 @@ opts.aiCfg = loadAIConfig(DATA);
 if (args['ai-model']) opts.aiCfg.model = args['ai-model'];
 if (args['ai-base']) opts.aiCfg.base = args['ai-base'];
 opts.useAi = opts.ai && aiReady(opts.aiCfg);
+
+// ---- TTS 配置：tts.json + 命令行覆盖（--tts / --tts-model / --tts-base / --tts-clone / --tts-key）----
+opts.ttsCfg = resolveTtsConfig(DATA);
+if (opts.tts) opts.ttsCfg.provider = opts.tts;
+if (opts.ttsCfg.provider === 'mimo') {
+  if (opts.ttsModel) opts.ttsCfg.mimo.model = opts.ttsModel;
+  if (opts.ttsBase) opts.ttsCfg.mimo.base = opts.ttsBase;
+  if (opts.ttsKey) opts.ttsCfg.mimo.key = opts.ttsKey;
+  if (opts.ttsStyle) opts.ttsCfg.mimo.style = opts.ttsStyle;
+  if (opts.ttsClone) { opts.ttsCfg.mimo.voice = opts.ttsClone; opts.ttsCfg.mimo.model = opts.ttsModel || 'mimo-v2.5-tts-voiceclone'; }
+} else if (opts.ttsCfg.provider === 'openai') {
+  if (opts.ttsModel) opts.ttsCfg.openai.model = opts.ttsModel;
+  if (opts.ttsBase) opts.ttsCfg.openai.base = opts.ttsBase;
+  if (opts.ttsKey) opts.ttsCfg.openai.key = opts.ttsKey;
+}
+opts.tts = opts.ttsCfg.provider;
+if (opts.ttsCfg.provider === 'mimo' && /\.(mp3|wav)$/i.test(String(opts.ttsCfg.mimo.voice || ''))) {
+  const chk = checkSample(opts.ttsCfg.mimo.voice);
+  if (!chk.ok) throw new Error('克隆样本有问题：' + chk.msg);
+  if (!opts.dry) console.log('[tts] ' + chk.msg);
+}
 
 const log = (...a) => console.log(...a);
 // 未登录时给出可执行的提示，而不是 ENOENT 堆栈
@@ -394,7 +421,7 @@ const pureGroups = selected.filter(g => g.tab !== 'task');
 
 const report = [];
 if (!opts.pureOnly) {
-  log(`tts=${opts.tts}  ai=${opts.useAi ? describeAI(opts.aiCfg) : 'off'}`);
+  log(`tts=${describeTts(opts.ttsCfg)}  ai=${opts.useAi ? describeAI(opts.aiCfg) : 'off'}`);
   log(`task groups: ${taskGroups.map(g => g.id).join(', ')}`);
   for (const g of taskGroups) {
     try { await runGroup(g.id, { name: g.name, unit: g.unit }, report); }

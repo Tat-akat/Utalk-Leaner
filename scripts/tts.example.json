@@ -1,0 +1,41 @@
+{
+  "_说明": "复制成 utalk/tts.json 或 <环境目录>/tts.json；环境变量 AUTOUTALK_TTS_* / TTS_* 优先于此文件",
+  "provider": "sapi",
+
+  "sapi": {
+    "voice": "Microsoft Zira Desktop",
+    "rate": 0
+  },
+
+  "mimo": {
+    "base": "https://api.xiaomimimo.com/v1",
+    "model": "mimo-v2.5-tts",
+    "voice": "Chloe",
+    "style": "Speak clearly and naturally at a moderate pace, like a college student in an English oral exam. Neutral American accent.",
+    "key": ""
+  },
+
+  "_voiceclone_说明": "把 provider 改成 mimo，model 用 mimo-v2.5-tts-voiceclone，voice 填样本音频路径（mp3/wav，≤10MB）",
+  "_voiceclone_示例": {
+    "provider": "mimo",
+    "mimo": { "model": "mimo-v2.5-tts-voiceclone", "voice": "C:\\\\samples\\\\my-voice.wav" }
+  },
+
+  "openai": {
+    "base": "https://api.openai.com/v1",
+    "model": "gpt-4o-mini-tts",
+    "voice": "alloy",
+    "key": "",
+    "header": "authorization",
+    "format": "wav"
+  },
+
+  "custom": {
+    "url": "",
+    "body": "{\"text\":\"{{text}}\",\"voice\":\"{{voice}}\"}",
+    "key": "",
+    "header": "authorization",
+    "audioPath": "audio.data",
+    "format": "base64"
+  }
+}

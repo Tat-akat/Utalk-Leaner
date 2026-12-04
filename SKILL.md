@@ -101,6 +101,40 @@ $env:AUTOUTALK_AI_BASE='https://api.openai.com/v1'; $env:AUTOUTALK_AI_MODEL='gpt
 
 界面入口：Studio / 控制台顶部的 `AI` 一行（接口地址 / 模型 / Key / 保存），插件面板右下角显示 `AI ✓ 模型` 并可跳到控制台。
 
+## 2.7 语音合成：可换后端，可克隆音色
+
+朗读与 AI 生成出来的答案最终都要"变成人声"，这一步走 `scripts\tts_provider.mjs`，支持四类后端：
+
+| provider | 说明 | 需要 |
+|---|---|---|
+| `sapi`（默认） | Windows 内置语音，离线、零密钥 | 系统装了英文语音（Zira / David） |
+| `mimo` | 小米 MiMo TTS，`mimo-v2.5-tts` 预置音色 / `mimo-v2.5-tts-voiceclone` 克隆 | MiMo API Key |
+| `openai` | 任何 OpenAI 兼容的 `/audio/speech`（OpenAI、Fish、本地 TTS 网关…） | base + model + voice + key |
+| `custom` | 自定义 HTTP：body 里用 `{{text}}` / `{{voice}}` 占位，`audioPath` 指定响应 JSON 里音频的位置 | 自己的服务 |
+
+三种配置方式（优先级由高到低）：
+
+```powershell
+# 1) 命令行
+node autorun.mjs --groups u3g82 --force --tts mimo `
+  --tts-clone "C:\samples\my-voice.wav"        # 克隆：自动用 mimo-v2.5-tts-voiceclone
+#   --tts-model mimo-v2.5-tts-voiceclone --tts-base https://api.xiaomimimo.com/v1 --tts-key sk-...
+
+# 2) 环境变量
+$env:TTS_PROVIDER='mimo'; $env:AUTOUTALK_TTS_CLONE='C:\samples\me.wav'; $env:AUTOUTALK_TTS_KEY='sk-...'
+
+# 3) tts.json（Studio 顶部「语音合成」条保存的就是它）
+#    <env>\tts.json 或 utalk\tts.json，模板 utalk\tts.example.json
+```
+
+克隆要点（MiMo 官方协议）：
+
+- 样本 ≤ **10 MB**，只支持 **mp3 / wav**；程序会转成 `data:audio/wav;base64,…` 填进 `audio.voice`
+- 传了样本但模型还是 `mimo-v2.5-tts` 时程序会自动切到 `mimo-v2.5-tts-voiceclone`（否则服务端报 `Unknown voice: data:...`）
+- 目标文本必须放在 `role: assistant`，风格指令放 `role: user`；`audio.format` 用 `wav`
+- 缓存键含样本内容哈希 → 换样本/换音色不会复用旧音频；同一句话重跑不重复合成
+
+Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色（或样本路径）/ Key，保存时先校验样本大小与格式，状态栏会显示 `克隆音色 · me.wav · 53 KB`。
 
 ## 3. 题型映射
 
