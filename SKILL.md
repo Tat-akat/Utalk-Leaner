@@ -144,8 +144,11 @@ Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色�
 | `IndividualPresentationPc` | presentation / magic | `data.text.html`；**只给图片时用该组自带 `analysis` 范文** | 否则 transcript 为空 → 服务端断连（`ws error`） |
 | `RolePlay` | roleplay | 只念本方角色 `data.data[].name===role` 的台词，逐行评测取均值 | `--role`，默认挑台词少的 |
 | `Questions` | objectivesone | 选择题，答案表 `mcq_answers.json` | 答错由服务端回传 `answers:["A"]` 自动纠正重提 |
+| `PCBankedCloze` | bankedcloze | 六级「练一练」的选词/匹配题：多题单页，题干在 `content[0].html.html`，`questions[i]` 只有序号 | 提交值是选项 `caption`（A/B/…），**平台不回传正确答案**；答案必须自己写进 `mcq_answers.json`，缺答案或答案不在选项里时整组跳过并报 `needs-answer`（不会静默全 A） |
 
 本课程实测答案（`mcq_answers.json`）：`u1g4 = A,B,A`；`u1g8 = A,B,B`；`u5g84 = A,B,B`（A=True / B=False）。
+
+六级（`course-v1:Unipus+sxcet6speaking+2017_09`）实测答案：`u2g17 = B,A,E,C,D`；`u2g55 = B,A,B,A`；`u2g56 = C,B,B,C,A`。**答案跟课程绑定**，别把六级的答案填进四级同名 gid。选项数量不等于题数（u2g17 是 5 题对 A–E，u2g55 是 4 题对 A/B）。
 
 ## 4. 校验
 
@@ -171,6 +174,11 @@ Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色�
 - SAPI 只认已装语音的确切名字（`Microsoft Zira Desktop` / `Microsoft David Desktop` / `Microsoft Huihui Desktop`）；名字写错会静默退回默认语音，所以脚本 `try{ SelectVoice }catch{}` 不报错——换声音后用 `--dry` 看不出差别，要听 WAV 或看日志里的 `voice=`。
 - SAPI 输出被强制成 16 kHz/16-bit/mono（评测要求），`ffmpeg` 仍要再转一次 `-f s16le`，别省。
 - 插件/控制台都不要用 headless 浏览器验证扩展；CDP 连的必须是 headed 实例。
+- `{"code":600001|600002,"msg":"您的操作过于频繁，请休息几分钟后再继续学习吧!"}` → 账号级限流，同一账号连续提交 6–7 组就会撞上。`submitOnce()` 会自动退避 3–8 分钟重试（最多 3 次），别把它记成 error。
+- `v3/submit` 报 `没有权限`（code 6）而读目录 / 拉内容 / 评测都正常 → `UTALK_CLASS_ID` 不是这个账号在这门课的班级。班级没有公开接口，只能从页面取：`utalk.unipus.cn/page/homePage.html` → 点课程卡片 → `showCourse.html?tutorialId=…&classId=…`。
+- 目录里有只有 `name`、没有 `id`/`tab` 的未发布条目（六级 11 条、雅思 35 条），`/group/<CID>/undefined/` 打不开。`loadCatalog()` 会丢掉并打印条数；别让它们进 report，否则收尾 `padEnd` 抛错，整轮"看起来失败"（任务其实已提交）。
+- `verify.mjs` 读的 `catalog.json` 是 autorun 写出的 `{courseId,name,units[]}`，不是接口原始的 `{rt:{toc}}`；脚本已兼容两种结构，并优先从 `UTALK_HOME` 找文件。
+- `state=1` 只代表提交成功，不代表满分：选词填空答错也会 `state=1`（首轮全 A 实测 `score_avg=20`）。要质量就提交后看 `score_avg`。
 
 ## 6. 换课程 / 换账号
 
@@ -180,3 +188,4 @@ Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色�
 - 换账号：换 `cookies.json`（`openId`/`userId` 同步换），或直接用 `UTALK_HOME=<env目录>` 做隔离。
 - 新题型：`--dry` 若报 `content … missing` 或 `unknown component`，把该组 `survey/<gid>.json` 的 `pages[].type` 补进 `autorun.mjs` 的 `TASK_TYPES` 以及 `buildPlan` / `buildState`。
 - 目录拉取失败：`未找到发布课程` = 课程 ID 不对；`No token` / 401 = cookie 过期，重登后重试（`validate.mjs`/`login.mjs`）。
+- 已知课程 ID：`course-v1:Unipus+sxcet4speaking+2017_09`（四级口语开口说）、`course-v1:Unipus+sxcet6speaking+2017_09`（六级口语开口说）、`course-v1:Unipus+sx_ielts_speaking6.5+2017-09`（雅思 6.5）、`course-v1:Unipus+sx_ielts_speaking7.0+2017_09`（雅思 7.0）。classId 因账号而异（实测 A→1059226、B→1059166、C→1059146），必须按账号从页面取，用错就是提交时 `没有权限`。

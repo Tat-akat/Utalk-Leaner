@@ -28,7 +28,8 @@ process.on('uncaughtException', e => {
   process.exit(1);
 });
 const ROOT = resolve(HERE, '..');
-const TASK_TYPES = new Set(['SentencesToReadPc', 'IndividualPresentationPc', 'RolePlay', 'Questions']);
+// PCBankedCloze = 六级「练一练」的选词/匹配题：多题单页，提交值是选项 caption，没有语音评测
+const TASK_TYPES = new Set(['SentencesToReadPc', 'IndividualPresentationPc', 'RolePlay', 'Questions', 'PCBankedCloze']);
 const IDLE_MS = 400; // request pacing
 mkdirSync(join(DATA, 'results'), { recursive: true });
 
@@ -128,33 +129,51 @@ const r2 = n => +(Number(n || 0) / 100).toFixed(2);
 const slug = s => String(s).replace(/[^a-z0-9]+/gi, '_').replace(/^_+|_+$/g, '');
 
 // ---------- catalog ----------
+// 目录里常有没发布的条目（只有 name，没有 id / tab），接口打不开（/group/<CID>/undefined/），
+// 必须在建目录时就丢掉，否则它们会混进 report，收尾打印时把整轮炸掉。
+function sanitizeUnits(units) {
+  let dropped = 0;
+  const out = (units || []).map(u => ({
+    ...u,
+    nodes: (u.nodes || []).map(n => ({
+      ...n,
+      groups: (n.groups || []).filter(g => { if (!g || !g.id) { dropped++; return false; } return true; }),
+    })),
+  }));
+  return { units: out, dropped };
+}
 async function loadCatalog() {
   const catFile = join(DATA, 'catalog.json');
+  let units = null;
   try {
     const cached = JSON.parse(readFileSync(catFile, 'utf8'));
-    if (cached && cached.courseId === CID && Array.isArray(cached.units) && cached.units.length) return cached.units;
+    if (cached && cached.courseId === CID && Array.isArray(cached.units) && cached.units.length) units = cached.units;
   } catch { }
-  const r = await client.req(`/course/api/course_catalog/${CID}/default/`);
-  if (!r.json || r.json.code !== 0) {
-    const msg = (r.json && (r.json.msg || r.json.message)) || r.text.slice(0, 160);
-    const hint = r.status === 401 || /token|权限|登录/i.test(msg)
-      ? '登录态可能已过期：请在软件里点「登录 / 重登」'
-      : /未找到|不存在/.test(msg)
-        ? '课程 ID 不对：请在软件「切换课程」里粘贴该课时页面的链接'
-        : '';
-    throw new Error(`拉取课程目录失败（${CID}）：${msg}${hint ? ' —— ' + hint : ''}`);
+  if (!units) {
+    const r = await client.req(`/course/api/course_catalog/${CID}/default/`);
+    if (!r.json || r.json.code !== 0) {
+      const msg = (r.json && (r.json.msg || r.json.message)) || r.text.slice(0, 160);
+      const hint = r.status === 401 || /token|权限|登录/i.test(msg)
+        ? '登录态可能已过期：请在软件里点「登录 / 重登」'
+        : /未找到|不存在/.test(msg)
+          ? '课程 ID 不对：请在软件「切换课程」里粘贴该课时页面的链接'
+          : '';
+      throw new Error(`拉取课程目录失败（${CID}）：${msg}${hint ? ' —— ' + hint : ''}`);
+    }
+    units = [];
+    for (const u of r.json.rt.toc) {
+      const nodes = (u.children || []).map(n => ({
+        name: n.name, id: n.id || n.url,
+        groups: (n.children || []).map(g => ({ id: g.id, name: g.name, tab: g.tab_type, base: g.base })),
+      }));
+      units.push({ id: u.id, name: u.name, nodes });
+    }
+    const name = (r.json.rt && r.json.rt.tutorialName) || '';
+    try { writeFileSync(catFile, JSON.stringify({ courseId: CID, name, fetchedAt: Date.now(), units }, null, 1)); } catch { }
   }
-  const units = [];
-  for (const u of r.json.rt.toc) {
-    const nodes = (u.children || []).map(n => ({
-      name: n.name, id: n.id || n.url,
-      groups: (n.children || []).map(g => ({ id: g.id, name: g.name, tab: g.tab_type, base: g.base })),
-    }));
-    units.push({ id: u.id, name: u.name, nodes });
-  }
-  const name = (r.json.rt && r.json.rt.tutorialName) || '';
-  try { writeFileSync(catFile, JSON.stringify({ courseId: CID, name, fetchedAt: Date.now(), units }, null, 1)); } catch { }
-  return units;
+  const s = sanitizeUnits(units);
+  if (s.dropped) log(`(目录里有 ${s.dropped} 条没有 id 的未发布条目，已跳过)`);
+  return s.units;
 }
 const allGroups = units => units.flatMap(u => u.nodes.flatMap(n => n.groups.map(g => ({ ...g, unit: u.id, node: n.id }))));
 
@@ -231,9 +250,21 @@ async function buildPlan(gid, { group, summary, content }, { role, mcq }) {
           jobs.push({ id: `${pg}/${x.i}`, text, type: 1, source });
         }
         plan.push({ ...base, n: 1, role: r, lines: mine, aiTurns });
-      } else if (comp.type === 'Questions') {
+      } else if (comp.type === 'Questions' || comp.type === 'PCBankedCloze') {
         const qs = data.questions || [];
-        const answers = mcq[gid] || qs.map(() => 'A');
+        const known = mcq[gid];
+        if (comp.type === 'PCBankedCloze') {
+          // 选词填空：平台不回传正确答案（不像 Questions 会纠错），缺答案或答案不在选项里就整组跳过，
+          // 不能像选择题那样先全 A 提交一次 —— 那会直接拿低分并被标记成已完成。
+          const caps = (data.options || []).map(o => o.caption).filter(Boolean);
+          const ok = Array.isArray(known) && known.length === qs.length && known.every(a => caps.includes(a));
+          if (!ok) {
+            const first = (data.content || [])[0] || {};
+            plan.push({ ...base, n: qs.length, mcq: null, questions: qs, needsAnswer: true, caps, stem: stripHtml((first.html && first.html.html) || '') });
+            continue;
+          }
+        }
+        const answers = known || qs.map(() => 'A');
         plan.push({ ...base, n: qs.length, mcq: answers, questions: qs });      }
     }
   }
@@ -290,7 +321,7 @@ function buildState(gid, { plan, qlist }, results, { mcq = {}, mcqFlip = {} } = 
       const ans = { isDone: true, role: p.role, list, specific_scores: specific, version: 'v2' };
       put(p.page, key, { [`modeChoose-${gid}-${p.contents}`]: 'script', [`curRole-${gid}-${p.contents}`]: p.role });
       applyRule(p.offset, p.rules[0], ans);
-    } else if (p.type === 'Questions') {
+    } else if (p.type === 'Questions' || p.type === 'PCBankedCloze') {
       const sa = (mcq[gid] || p.mcq).map((a, i) => mcqFlip[i] ? (a === 'A' ? 'B' : 'A') : a);
       put(p.page, key, { student_answers: sa });
       sa.forEach((a, i) => {
@@ -306,10 +337,21 @@ function buildState(gid, { plan, qlist }, results, { mcq = {}, mcqFlip = {} } = 
 }
 
 // ---------- submit ----------
-async function submitOnce(gid, state) {
+async function submitOnce(gid, state, attempt = 0) {
   const r = await client.req(`/course/api/v3/submit/${CID}/${gid}/`, { method: 'POST', body: state.body });
   const j = r.json;
-  if (!j || j.code !== 0 || !j.data || !j.data.content) throw new Error(`submit ${gid} failed: ${r.text.slice(0, 300)}`);
+  // 账号级限流：同一账号连续提交 6–7 组就会撞上，冷却几分钟就能继续，别把它记成 error
+  if (j && (j.code === 600001 || j.code === 600002) && attempt < 3) {
+    const min = Math.min(8, 3 * Math.pow(1.5, attempt));
+    log(`  平台限流（code=${j.code}）：休息 ${min.toFixed(1)} 分钟后自动重试…`);
+    await sleep(Math.round(min * 60000));
+    return submitOnce(gid, state, attempt + 1);
+  }
+  if (!j || j.code !== 0 || !j.data || !j.data.content) {
+    const msg = (j && (j.msg || j.message)) || r.text.slice(0, 300);
+    const hint = j && j.code === 6 ? ' —— UTALK_CLASS_ID 可能不是这个账号在该课程的班级（从 showCourse.html?tutorialId=…&classId=… 里取）' : '';
+    throw new Error(`submit ${gid} failed: ${msg}${hint}`);
+  }
   const Y = decrypt(j.data.content.content, j.data.content.k);
   const ua = Y.user_answers || [];
   let wrong = ua.map((u, i) => (u && u.isRight === false ? i : -1)).filter(i => i >= 0);
@@ -370,6 +412,15 @@ async function runGroup(gid, meta, report) {
   const { plan, jobs, qlist } = await buildPlan(gid, data, { role: opts.role, mcq: opts.mcq });
   log(`  questions=${qlist.length} jobs=${jobs.length}`);
   for (const p of plan) log(`   - ${p.page}/${p.compId} ${p.type} offset=${p.offset} n=${p.n}${p.role ? ' role=' + p.role : ''}${p.mcq ? ' mcq=' + p.mcq.join('') : ''}`);
+  const needAns = plan.find(p => p.needsAnswer);
+  if (needAns) {
+    log('  跳过：这是选词填空（PCBankedCloze），平台不会回传正确答案，必须先在答案表里给出答案。');
+    if (needAns.stem) log('  题目：' + needAns.stem);
+    log('  可选项：' + needAns.caps.join(' / '));
+    log(`  做法：往 ${opts.mcqFile} 里加一条 "${gid}": [${needAns.caps[0] || 'A'}, …]（共 ${needAns.n} 个，按题号顺序），再重跑这一组。`);
+    report.push({ gid, status: 'needs-answer', n: needAns.n });
+    return;
+  }
   if (opts.dry) { report.push({ gid, status: 'dry', jobs: jobs.length }); return; }
   // TTS + eval
   const resFile = join(DATA, 'results', `${gid}.json`);
@@ -448,5 +499,5 @@ if (opts.pure && pureGroups.length) {
 }
 writeFileSync(join(DATA, 'run_report.json'), JSON.stringify({ time: new Date().toISOString(), report }, null, 1));
 log('\n==== SUMMARY');
-for (const r of report) log(`  ${r.gid.padEnd(7)} ${r.status}${r.scoreAvg !== undefined ? ' score_avg=' + r.scoreAvg : ''}${r.error ? ' ' + r.error : ''}${r.wrong && r.wrong.length ? ' wrong=' + r.wrong.join(',') : ''}`);
+for (const r of report) log(`  ${String(r.gid || '?').padEnd(7)} ${r.status}${r.scoreAvg !== undefined ? ' score_avg=' + r.scoreAvg : ''}${r.error ? ' ' + r.error : ''}${r.wrong && r.wrong.length ? ' wrong=' + r.wrong.join(',') : ''}`);
 void ROOT;
