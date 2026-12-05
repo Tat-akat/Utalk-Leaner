@@ -12,7 +12,7 @@ Utalk 学习工具，利用 AI 工具辅助英语学习。
 2. **zip 导入**：`skill_manager_import` 指向打包好的 `utalk-speaking-autorun.zip`；
 3. **手动**：把 `SKILL.md` 放到工作区 `.dsh\skills\utalk-speaking-autorun\`。
 
-装完后对 agent 说一句「把四级口语开口说跑完」即可。
+装完后对 agent 说一句「把这门口语课跑完」即可。
 
 ## 用法
 

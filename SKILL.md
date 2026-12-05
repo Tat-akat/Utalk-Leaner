@@ -1,13 +1,13 @@
 ---
 name: utalk-speaking-autorun
-description: 用 Windows 内置语音合成（SAPI，默认 Microsoft Zira Desktop）或 MiMo 语音合成 + Unipus clio 语音评测接口，自动完成 Utalk / 优学院视听实训平台的口语课程：解析课时目录与题型 → 合成标准答案语音 → 转 16k PCM 推流打分 → 直接 POST v3/submit 提交 → 标记纯文字/视频课时。附本地控制台 http://127.0.0.1:8787 与浏览器悬浮面板插件，可半自动/全自动。当用户要"把 Utalk 口语课刷完 / 自动做口语题 / 用 TTS 代答口语任务 / 四级口语开口说一次跑完"时使用。
-whenToUse: 用户提到 Utalk、utalk.unipus.cn、ucontent.unipus.cn、视听实训平台、四级口语开口说、CET-SET 口语实训课，要求自动完成或批量提交朗读、个人陈述、角色扮演、模拟练兵、选择题；或要求用 TTS（Windows 内置语音 / MiMo）代答语音评测题时。
+description: 用 Windows 内置语音合成（SAPI，默认 Microsoft Zira Desktop）或 MiMo 语音合成 + Unipus clio 语音评测接口，自动完成 Utalk / 优学院视听实训平台的口语课程：解析课时目录与题型 → 合成标准答案语音 → 转 16k PCM 推流打分 → 直接 POST v3/submit 提交 → 标记纯文字/视频课时。附本地控制台 http://127.0.0.1:8787 与浏览器悬浮面板插件，可半自动/全自动。当用户要"把 Utalk 口语课刷完 / 自动做口语题 / 用 TTS 代答口语任务 / 一次跑完整门口语课"时使用。
+whenToUse: 用户提到 Utalk、utalk.unipus.cn、ucontent.unipus.cn、视听实训平台、Utalk 口语课（四级 / 六级 / 雅思等）、CET-SET 口语实训课，要求自动完成或批量提交朗读、个人陈述、角色扮演、模拟练兵、选择题、选词填空；或要求用 TTS（Windows 内置语音 / MiMo）代答语音评测题时。
 ---
 
 # Utalk 口语课自动跑（TTS + clio 评测 + v3/submit）
 
-一条命令跑完整门课：**23 个 task 组**（朗读 / 陈述 / 角色扮演 / 选择题）+ **32 个纯内容组**（学习目标、视频）。
-实测「四级口语开口说」（21 课时 / 55 组 / 87 道题）全部通过，task 组均分 89–100。
+一条命令跑完整门课：**task 组**（朗读 / 陈述 / 角色扮演 / 选择题 / 选词填空）逐组评测提交，**纯内容组**（学习目标、视频）自动标记已学。
+课程不限定：四级、六级、雅思口语课都实测跑通 —— 四级 21 课时 / 55 组 / 87 道题全部通过（task 组均分 89–100），六级与雅思 6.5 也全部通过。
 TTS 默认走 **Windows 内置 SAPI**（零密钥、离线、约 1.2 s/句），`--tts mimo` 可切回 MiMo。
 
 ## 0. 目录与前置
@@ -42,7 +42,7 @@ $node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependenci
 ## 2. 跑
 
 ```powershell
-& $node scripts\autorun.mjs --list                      # 55 组清单（tab_type / base / 名称）
+& $node scripts\autorun.mjs --list                      # 全部课时组清单（tab_type / base / 名称）
 & $node scripts\autorun.mjs --groups u3g17 --dry        # 只看计划：题数、offset、qid、页/组件
 & $node scripts\autorun.mjs --unit u3                   # 跑某一章
 & $node scripts\autorun.mjs                             # 全量：task + 纯内容
@@ -64,7 +64,7 @@ SAPI 合成一句到 WAV 约 1.2 s；低于 `--min-score`（默认 85）会用 `
 & $node scripts\server.mjs 8787      # 或双击 scripts\start-console.bat（会顺手打开页面）
 ```
 
-页面：左侧 55 组清单（✓/○、tab、组均分、单组「跑」），顶部「全部未完成 / 跑当前组 / 跑当前章」，右侧实时日志（SSE）。接口：`/api/health`、`/api/groups`、`/api/run/status`、`/api/events`、`POST /api/run {groups|unit|all, force, pureOnly, dry, tts}`、`POST /api/stop`。串行执行，同时只跑一个任务。
+页面：左侧课时清单（✓/○、tab、组均分、单组「跑」），顶部「全部未完成 / 跑当前组 / 跑当前章」，右侧实时日志（SSE）。接口：`/api/health`、`/api/groups`、`/api/run/status`、`/api/events`、`POST /api/run {groups|unit|all, force, pureOnly, dry, tts}`、`POST /api/stop`。串行执行，同时只跑一个任务。
 
 **浏览器插件**（MV3，`utalk\extension\`）：Edge/Chrome → `edge://extensions` → 打开「开发人员模式」→「加载解压缩的扩展」→ 选 `utalk\extension`。
 打开 Utalk 播放器页后右下角出现「Utalk 自动作答」面板：状态灯（绿=控制台在线 / 橙=运行中）、「跑当前组」（跑完自动刷新页面刷分）、「跑当前章」、「全部未完成」、「停止」，下方实时日志。当前组从 URL 的 `#/courseware/<unit>/<node>/<gid>/` 自动识别。
@@ -146,14 +146,14 @@ Studio 界面：顶部「语音合成」一行选 provider、填模型 / 音色�
 | `Questions` | objectivesone | 选择题，答案表 `mcq_answers.json` | 答错由服务端回传 `answers:["A"]` 自动纠正重提 |
 | `PCBankedCloze` | bankedcloze | 六级「练一练」的选词/匹配题：多题单页，题干在 `content[0].html.html`，`questions[i]` 只有序号 | 提交值是选项 `caption`（A/B/…），**平台不回传正确答案**；答案必须自己写进 `mcq_answers.json`，缺答案或答案不在选项里时整组跳过并报 `needs-answer`（不会静默全 A） |
 
-本课程实测答案（`mcq_answers.json`）：`u1g4 = A,B,A`；`u1g8 = A,B,B`；`u5g84 = A,B,B`（A=True / B=False）。
+选择题实测答案（`mcq_answers.json`，四级课）：`u1g4 = A,B,A`；`u1g8 = A,B,B`；`u5g84 = A,B,B`（A=True / B=False）。
 
 六级（`course-v1:Unipus+sxcet6speaking+2017_09`）实测答案：`u2g17 = B,A,E,C,D`；`u2g55 = B,A,B,A`；`u2g56 = C,B,B,C,A`。**答案跟课程绑定**，别把六级的答案填进四级同名 gid。选项数量不等于题数（u2g17 是 5 题对 A–E，u2g55 是 4 题对 A/B）。
 
 ## 4. 校验
 
 ```powershell
-& $node scripts\verify.mjs          # 55 组：task 看 state+avg，纯内容看 leaf pass/pass2；结尾打印 NOT DONE
+& $node scripts\verify.mjs          # 全部课时组：task 看 state+avg，纯内容看 leaf pass/pass2；结尾打印 NOT DONE
 & $node scripts\log_summary.mjs utalk\autorun_full.log   # 从日志里按组抽结果
 ```
 

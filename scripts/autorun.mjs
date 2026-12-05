@@ -1,4 +1,4 @@
-// Utalk「四级口语开口说」自动跑课：MiMo TTS → clio 评测 → 构造答题状态 → submitV3 → user_module → 校验
+// Utalk 口语课自动跑课：MiMo TTS → clio 评测 → 构造答题状态 → submitV3 → user_module → 校验
 // 用法（在 Workspace 根目录）：
 //   node utalk/autorun.mjs                         # 全部任务组（课程顺序）+ 标记纯内容组
 //   node utalk/autorun.mjs --groups u2g13,u3g17    # 指定组
