@@ -48,7 +48,7 @@ $node = 'C:\Users\Administrator\.dsh\dsh-runtimes\dsh-primary-runtime\dependenci
 #   cookies.json  catalog.json  survey\<gid>.json  results\<gid>.json  tts\  run_report.json
 ```
 
-- ffmpeg：`C:\Users\Administrator\Tools\shotcut\ffmpeg.exe`（写死在 `tts_eval.mjs` 顶部，换机器改常量）
+- ffmpeg（语音题必需）：解析顺序 `UTALK_FFMPEG` → `FFMPEG` → `bin\ffmpeg.exe`（技能目录）→ PATH 里的 `ffmpeg`；**没有写死路径**。缺了不影响选择题/内容课，但每道口语题会在转码处报错并提示怎么修。语音题开跑前会先验一次，日志首行会打 `ffmpeg=<version> (<path>)`
 - SAPI：只需 PowerShell 的 `System.Speech`（Windows 自带）。已装语音：`Microsoft Zira Desktop`（en-US 女，默认）、`Microsoft David Desktop`（en-US 男）、`Microsoft Huihui Desktop`（zh-CN）。查/换：`& $node scripts\sapi_tts.mjs --list`，或 `--voice "Microsoft David Desktop"`
 - MiMo（可选）：`--tts mimo` 时环境变量 `XIAOMI_API_KEY` 优先，否则 `mimo_key.mjs` 读 `C:\Users\Administrator\.dsh\.credentials.yaml` 的 `refs:` 段
 - Node 24（自带 fetch / WebSocket），无需 npm 依赖

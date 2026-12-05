@@ -39,6 +39,17 @@ if ($ForceRuntime -or -not (Test-Path $node)) {
 if (-not (Test-Path $node)) { throw "Node 运行时不可用：$node" }
 Say "Node: $node  ($(& $node -v))" 'Green'
 
+# 1.5) ffmpeg（语音题必需：把 TTS 的 wav 转成 16k 单声道 PCM）
+$ff = $env:UTALK_FFMPEG
+if (-not $ff -or -not (Test-Path $ff)) { $c = Join-Path $Root 'bin\ffmpeg.exe'; if (Test-Path $c) { $ff = $c } }
+if (-not $ff -or -not (Test-Path $ff)) { $g = (Get-Command ffmpeg -ErrorAction SilentlyContinue).Source; if ($g) { $ff = $g } }
+if ($ff) {
+  Say "ffmpeg: $ff" 'Green'
+} else {
+  Say "警告：没找到 ffmpeg。选择题/内容课不受影响，但所有口语题会在转码这一步失败。" 'Yellow'
+  Say "  三种修法任选：① 把 ffmpeg.exe 放到 $Root\bin\；② 设环境变量 UTALK_FFMPEG 指向 ffmpeg.exe；③ 把 ffmpeg 加进 PATH。" 'Yellow'
+}
+
 # 2) 登录态（cookie）
 $ck = Join-Path $Root 'cookies.json'
 $needLogin = $true

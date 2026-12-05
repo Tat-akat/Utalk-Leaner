@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve, join } from 'node:path';
 import { CID, loadCookies, makeClient, decrypt, sleep } from './utalk_api.mjs';
-import { runJobs, evalText, stripHtml } from './tts_eval.mjs';
+import { runJobs, evalText, stripHtml, ffmpegVersion, FFMPEG } from './tts_eval.mjs';
 import { resolveTtsConfig, describeTts, checkSample } from './tts_provider.mjs';
 import { loadAIConfig, aiReady, aiAnswer, describeAI } from './ai.mjs';
 
@@ -87,6 +87,7 @@ if (opts.ttsCfg.provider === 'mimo' && /\.(mp3|wav)$/i.test(String(opts.ttsCfg.m
 }
 
 const log = (...a) => console.log(...a);
+let ffmpegChecked = false; // 只验一次：语音题开跑前确认 ffmpeg 可用
 // 未登录时给出可执行的提示，而不是 ENOENT 堆栈
 const ckFile = join(DATA, 'cookies.json');
 if (!existsSync(ckFile)) {
@@ -428,6 +429,12 @@ async function runGroup(gid, meta, report) {
   const prevAll = prev && prev.results ? Object.fromEntries(prev.results.filter(r => r.recordUrl).map(r => [r.id, r])) : {};
   const keep = Object.fromEntries(Object.entries(prevAll).filter(([, r]) => (!opts.minScore || r.score >= opts.minScore) && (r.provider || 'mimo') === opts.tts));
   if (opts.noTts && jobs.some(j => !keep[j.id])) throw new Error(`${gid}: --no-tts given but results missing for ${jobs.filter(j => !keep[j.id]).map(j => j.id).join(',')}`);
+  // ffmpeg 是语音题的前置：开跑前先验一次，缺了直接给可操作的提示，而不是等第一题合成完才炸
+  if (jobs.length && !opts.noTts && !ffmpegChecked) {
+    ffmpegChecked = true;
+    try { log(`ffmpeg=${ffmpegVersion()}  (${FFMPEG})`); }
+    catch (e) { log('ERROR ' + e.message); process.exit(2); }
+  }
   const resultsSoFar = [];
   const results = (await runJobs(jobs, {
     voice: opts.voice, style: opts.style, rate: opts.rate, provider: opts.tts,

@@ -3,12 +3,34 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadCookies, makeClient, sleep } from './utalk_api.mjs';
 import { getSig, evalPCM } from './clio_eval.mjs';
 import { resolveTtsConfig, synth as ttsSynth, ttsFingerprint, describeTts, checkSample, sampleDataUri } from './tts_provider.mjs';
 import { sapiWav, listVoices } from './sapi_tts.mjs';
 
-const FFMPEG = 'C:\\Users\\Administrator\\Tools\\shotcut\\ffmpeg.exe';
+// ffmpeg 解析顺序：UTALK_FFMPEG → FFMPEG → 技能自带 bin/ → 运行时目录 → PATH 里的 ffmpeg。
+// 不写死开发机路径：换机器后只要把 ffmpeg.exe 放进 bin/ 或配好环境变量就能跑。
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const FFMPEG_CANDIDATES = [
+  process.env.UTALK_FFMPEG,
+  process.env.FFMPEG,
+  join(HERE, '..', 'bin', 'ffmpeg.exe'),
+  join(HERE, '..', 'bin', 'ffmpeg'),
+  join(HERE, '..', '..', 'runtime', 'ffmpeg.exe'),
+].filter(Boolean);
+export const FFMPEG = FFMPEG_CANDIDATES.find((p) => { try { return existsSync(p); } catch { return false; } }) || 'ffmpeg';
+const FFMPEG_HINT = '按顺序找：环境变量 UTALK_FFMPEG → FFMPEG → 技能目录 bin\\ffmpeg.exe → PATH 里的 ffmpeg。装一个 ffmpeg，或把 ffmpeg.exe 放到技能目录的 bin\\ 下，或设 UTALK_FFMPEG 指向它。';
+export function ffmpegVersion() {
+  const out = execFileSync(FFMPEG, ['-version'], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
+  return String(out).split(/\r?\n/)[0].trim();
+}
+export function ensureFfmpeg() {
+  try { return ffmpegVersion(); } catch (e) {
+    throw new Error(`找不到可用的 ffmpeg（当前尝试：${FFMPEG}）：${e.message}。${FFMPEG_HINT}`);
+  }
+}
 const TTS_DIR = process.env.UTALK_TTS_DIR || (process.env.UTALK_HOME ? process.env.UTALK_HOME + '/tts' : 'utalk/tts');
 // TTS 后端配置：<UTALK_HOME>/tts.json → utalk/tts.json → 环境变量 → 默认(sapi)
 export const TTS_CFG = resolveTtsConfig(process.env.UTALK_HOME);
@@ -50,13 +72,18 @@ function ttsCacheFile(text, voice, style, rate = 0, provider = PROVIDER) {
   return cachePath(cfg, text, { voice, style, rate });
 }
 
-function toPcm16k(wav, name) {
+export function toPcm16k(wav, name) {
   mkdirSync(TTS_DIR, { recursive: true });
   const h = name || createHash('sha1').update(wav).digest('hex').slice(0, 16);
   const wf = `${TTS_DIR}/${h}.wav`, pf = `${TTS_DIR}/${h}.pcm`;
   if (!existsSync(wf) || !existsSync(pf)) {
     if (!existsSync(wf)) writeFileSync(wf, wav);
-    execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', wf, '-ac', '1', '-ar', '16000', '-sample_fmt', 's16', '-f', 's16le', pf]);
+    try {
+      execFileSync(FFMPEG, ['-y', '-loglevel', 'error', '-i', wf, '-ac', '1', '-ar', '16000', '-sample_fmt', 's16', '-f', 's16le', pf], { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
+    } catch (e) {
+      throw new Error(`ffmpeg 转码失败（当前使用：${FFMPEG}）：${e.stderr ? String(e.stderr).trim() : e.message}。${FFMPEG_HINT}`);
+    }
+    if (!existsSync(pf) || statSync(pf).size < 320) throw new Error(`ffmpeg 没有产出有效 PCM（${pf}）。${FFMPEG_HINT}`);
   }
   return { pcm: readFileSync(pf), pcmFile: pf, wavFile: wf };
 }
